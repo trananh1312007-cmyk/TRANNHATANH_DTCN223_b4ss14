@@ -1,0 +1,122 @@
+DELIMITER $$
+
+CREATE PROCEDURE ProcessWalletPayment(
+    IN p_patient_id INT,
+    IN p_amount DECIMAL(18,2),
+    OUT p_message VARCHAR(255)
+)
+
+BEGIN
+
+    -- =================================================
+    -- KHAI BÁO BIẾN
+    -- =================================================
+
+    DECLARE v_balance DECIMAL(18,2);
+    DECLARE v_total_due DECIMAL(18,2);
+
+    -- =================================================
+    -- HANDLER BẮT LỖI SQL
+    -- =================================================
+
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+
+        ROLLBACK;
+
+        SET p_message =
+        'Lỗi hệ thống - Đã rollback dữ liệu';
+
+    END;
+
+    -- =================================================
+    -- LẤY SỐ DƯ VÍ
+    -- =================================================
+
+    SELECT balance
+    INTO v_balance
+    FROM Wallets
+    WHERE patient_id = p_patient_id;
+
+    -- =================================================
+    -- LẤY CÔNG NỢ
+    -- =================================================
+
+    SELECT total_due
+    INTO v_total_due
+    FROM Patient_Invoices
+    WHERE patient_id = p_patient_id;
+
+    -- =================================================
+    -- KIỂM TRA SỐ TIỀN ÂM
+    -- =================================================
+
+    IF p_amount <= 0 THEN
+
+        ROLLBACK;
+
+        SET p_message =
+        'Lỗi: Số tiền thanh toán không hợp lệ';
+
+    -- =================================================
+    -- KIỂM TRA ĐỦ TIỀN KHÔNG
+    -- =================================================
+
+    ELSEIF v_balance < p_amount THEN
+
+        ROLLBACK;
+
+        SET p_message =
+        'Lỗi: Ví không đủ tiền';
+
+    -- =================================================
+    -- KIỂM TRA TIỀN THANH TOÁN
+    -- KHÔNG ĐƯỢC VƯỢT QUÁ CÔNG NỢ
+    -- =================================================
+
+    ELSEIF p_amount > v_total_due THEN
+
+        ROLLBACK;
+
+        SET p_message =
+        'Lỗi: Số tiền vượt quá công nợ';
+
+    ELSE
+
+        -- =============================================
+        -- BẮT ĐẦU TRANSACTION
+        -- =============================================
+
+        START TRANSACTION;
+
+        -- =============================================
+        -- TRỪ TIỀN VÍ
+        -- =============================================
+
+        UPDATE Wallets
+        SET balance = balance - p_amount
+        WHERE patient_id = p_patient_id;
+
+        -- =============================================
+        -- GIẢM CÔNG NỢ
+        -- =============================================
+
+        UPDATE Patient_Invoices
+        SET total_due = total_due - p_amount,
+            last_updated = NOW()
+        WHERE patient_id = p_patient_id;
+
+        -- =============================================
+        -- XÁC NHẬN LƯU
+        -- =============================================
+
+        COMMIT;
+
+        SET p_message =
+        'Thanh toán thành công';
+
+    END IF;
+
+END $$
+
+DELIMITER ;
